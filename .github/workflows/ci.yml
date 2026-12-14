@@ -9,17 +9,17 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
     - name: Checkout
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         fetch-depth: 0
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: 10.0.x
+        dotnet-version: 11.0.x
 
     - name: Restore
       run: dotnet restore
@@ -28,13 +28,23 @@ jobs:
       run: dotnet build --configuration Release --no-restore
 
     - name: Test
-      run: dotnet test --configuration Release --no-build
+      run: dotnet test --configuration Release --no-build --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml
+
+    # The tests need Windows, and the Codacy reporter action is only documented for Linux, so the report
+    # is handed to the coverage-upload job below rather than uploaded from here.
+    - name: Upload coverage report
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: coverage
+        path: '**/coverage.cobertura.xml'
+        if-no-files-found: warn
 
     - name: Pack
       run: dotnet pack --configuration Release --no-build --output ./artifacts
 
     - name: Upload artifacts
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: packages
         path: ./artifacts/*.nupkg
@@ -47,15 +57,15 @@ jobs:
       id-token: write
     steps:
     - name: Download artifacts
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v8
       with:
         name: packages
         path: ./artifacts
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: 10.0.x
+        dotnet-version: 11.0.x
 
     - name: Login to NuGet
       id: login
@@ -64,4 +74,65 @@ jobs:
         user: david_n_m_bond
 
     - name: Push to NuGet
-      run: dotnet nuget push ./artifacts/*.nupkg --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
+      run: dotnet nuget push ./artifacts/*.nupkg --api-key ${{ steps.login.outputs.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json
+
+  coverage-upload:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+
+    - name: Download coverage report
+      uses: actions/download-artifact@v8
+      with:
+        name: coverage
+        path: ./coverage
+
+    - name: Upload coverage to Codacy
+      continue-on-error: true
+      uses: codacy/codacy-coverage-reporter-action@v1
+      with:
+        project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
+        coverage-reports: '**/coverage.cobertura.xml'
+
+  codacy-gate:
+    # Fails the pull request unless Codacy Static Code Analysis finishes with success for its head commit.
+    # Require this one check in branch protection: its name is the job id, codacy-gate.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      checks: read
+    steps:
+    - name: Wait for Codacy Static Code Analysis
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        deadline=$((SECONDS + 1500))
+        url="https://api.github.com/repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?check_name=Codacy%20Static%20Code%20Analysis&per_page=100"
+        while true; do
+          body=$(curl -sS --fail -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$url") || {
+            echo "::warning::The GitHub API call failed, retrying."
+            body=""
+          }
+          status=$(printf '%s' "$body" | grep -o '"status": *"[a-z_]*"' | head -n 1 | cut -d '"' -f 4)
+          conclusion=$(printf '%s' "$body" | grep -o '"conclusion": *"[a-z_]*"' | head -n 1 | cut -d '"' -f 4)
+          if [ "$status" = "completed" ]; then
+            if [ "$conclusion" = "success" ]; then
+              echo "Codacy Static Code Analysis succeeded for $HEAD_SHA."
+              exit 0
+            fi
+            echo "::error::Codacy Static Code Analysis finished with '$conclusion' for $HEAD_SHA. Open the Codacy check on this pull request for the new issues."
+            exit 1
+          fi
+          echo "Codacy Static Code Analysis: ${status:-not reported yet}"
+          if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "::error::Codacy did not report Static Code Analysis for $HEAD_SHA within 25 minutes. Check that the repository is enabled in Codacy."
+            exit 1
+          fi
+          sleep 30
+        done

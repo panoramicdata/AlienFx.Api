@@ -1,10 +1,18 @@
+[![NuGet version](https://img.shields.io/nuget/v/AlienFx.Api.svg)](https://www.nuget.org/packages/AlienFx.Api/)
+
+[![Codacy Badge](https://app.codacy.com/project/badge/Grade/60d8306cca884f9fb740b0c0fb4b9690)](https://app.codacy.com/gh/panoramicdata/AlienFx.Api/dashboard)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 # AlienFx.Api NuGet package
 
 [![NuGet](https://img.shields.io/nuget/v/AlienFx.Api)](https://www.nuget.org/packages/AlienFx.Api/)
 
-A .NET 10 API client for controlling AlienFX lighting zones on Alienware systems.
+> **Need help with APIs or .NET?** Panoramic Data are experts in APIs and .NET, and we can help with your development. [Contact us](https://www.panoramicdata.com/contact-us) or see our [software services](https://www.panoramicdata.com/services/software).
+
+A .NET 11.0 API client for controlling AlienFX lighting zones on Alienware systems.
+
+Supports .NET 11.0.
 
 ## Status
 
@@ -27,7 +35,7 @@ Install-Package AlienFx.Api
 
 ## Requirements
 
-- .NET 10 SDK/runtime.
+- .NET 11.0 SDK/runtime.
 - Windows.
 - AlienFX-capable device.
 
