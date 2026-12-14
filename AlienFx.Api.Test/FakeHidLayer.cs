@@ -72,6 +72,7 @@ internal sealed class FakeHidLayer : IHidLayer
 
 		public void Dispose()
 		{
+			// Nothing to release: the fake channel only records reports in memory.
 		}
 	}
 }

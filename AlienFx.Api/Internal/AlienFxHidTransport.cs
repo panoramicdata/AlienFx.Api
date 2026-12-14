@@ -71,58 +71,17 @@ internal sealed class AlienFxHidTransport : IAlienFxTransport
 		DisposeSessions();
 		_diagnostics.Clear();
 
-		var vendorIds = _options.VendorId is { } vendor ? [vendor] : AlienFxDeviceCatalog.CandidateVendorIds.ToArray();
-		var candidates = _hid.Enumerate(vendorIds)
-			.Where(d => _options.ProductId is not { } pid || d.ProductId == pid)
-			.OrderBy(d => d.Path, StringComparer.OrdinalIgnoreCase)
-			.ToList();
-
 		var claimed = new HashSet<AlienFxZone>();
-		foreach (var descriptor in candidates)
+		foreach (var descriptor in FindCandidates())
 		{
-			var classification = AlienFxDeviceCatalog.Classify(descriptor, _options);
-			if (!classification.Accepted)
+			var session = TrySelect(descriptor, claimed);
+			if (session is not null)
 			{
-				Note(classification.SkipReason);
-				continue;
+				_sessions.Add(session);
 			}
-
-			var channel = _hid.Open(descriptor);
-			if (channel is null)
-			{
-				Note($"{AlienFxDeviceCatalog.Describe(descriptor)} skipped: could not be opened for writing.");
-				continue;
-			}
-
-			// A zone is owned by exactly one device: the first (by path) that maps it.
-			var owned = classification.Zones
-				.Where(kv => claimed.Add(kv.Key))
-				.ToDictionary(kv => kv.Key, kv => kv.Value);
-			if (owned.Count == 0 && classification.KeyLightIds is not { Count: > 0 })
-			{
-				channel.Dispose();
-				Note($"{AlienFxDeviceCatalog.Describe(descriptor)} skipped: all its zones are already owned by another device.");
-				continue;
-			}
-
-			_sessions.Add(new AlienFxDeviceSession(
-				descriptor,
-				classification with { Zones = owned },
-				channel,
-				_options.ReadyDelayMilliseconds));
 		}
 
-		var awcc = _awccProcesses();
-		if (awcc.Count > 0)
-		{
-			var message = $"Alienware Command Center is running ({string.Join(", ", awcc)}). It may overwrite colours written by AlienFx.Api; close it from its own UI if lights do not change. AlienFx.Api never stops it.";
-			if (_options.ThrowIfAwccRunning)
-			{
-				throw new AlienFxAwccConflictException(message);
-			}
-
-			Note(message);
-		}
+		ReportAwcc();
 
 		Capabilities = new AlienFxCapabilities(_sessions.Select(s => s.ToInfo()).ToArray(), _diagnostics.ToArray());
 		_connected = _sessions.Count > 0;
@@ -134,6 +93,62 @@ internal sealed class AlienFxHidTransport : IAlienFxTransport
 		}
 	}
 
+	private List<HidDeviceDescriptor> FindCandidates()
+	{
+		var vendorIds = _options.VendorId is { } vendor ? [vendor] : AlienFxDeviceCatalog.CandidateVendorIds.ToArray();
+		return _hid.Enumerate(vendorIds)
+			.Where(d => _options.ProductId is not { } pid || d.ProductId == pid)
+			.OrderBy(d => d.Path, StringComparer.OrdinalIgnoreCase)
+			.ToList();
+	}
+
+	/// <summary>Classifies and opens one collection. Returns null (and logs why) when it must not be written.</summary>
+	private AlienFxDeviceSession? TrySelect(HidDeviceDescriptor descriptor, HashSet<AlienFxZone> claimed)
+	{
+		var classification = AlienFxDeviceCatalog.Classify(descriptor, _options);
+		if (!classification.Accepted)
+		{
+			Note(classification.SkipReason);
+			return null;
+		}
+
+		var channel = _hid.Open(descriptor);
+		if (channel is null)
+		{
+			Note($"{AlienFxDeviceCatalog.Describe(descriptor)} skipped: could not be opened for writing.");
+			return null;
+		}
+
+		// A zone is owned by exactly one device: the first (by path) that maps it.
+		var owned = classification.Zones
+			.Where(kv => claimed.Add(kv.Key))
+			.ToDictionary(kv => kv.Key, kv => kv.Value);
+		if (owned.Count == 0 && classification.KeyLightIds is not { Count: > 0 })
+		{
+			channel.Dispose();
+			Note($"{AlienFxDeviceCatalog.Describe(descriptor)} skipped: all its zones are already owned by another device.");
+			return null;
+		}
+
+		return new AlienFxDeviceSession(descriptor, classification with { Zones = owned }, channel, _options.ReadyDelayMilliseconds);
+	}
+
+	private void ReportAwcc()
+	{
+		var awcc = _awccProcesses();
+		if (awcc.Count == 0)
+		{
+			return;
+		}
+
+		var message = $"Alienware Command Center is running ({string.Join(", ", awcc)}). It may overwrite colours written by AlienFx.Api; close it from its own UI if lights do not change. AlienFx.Api never stops it.";
+		if (_options.ThrowIfAwccRunning)
+		{
+			throw new AlienFxAwccConflictException(message);
+		}
+
+		Note(message);
+	}
 	private IReadOnlyList<AlienFxZone> Apply(IReadOnlyDictionary<AlienFxZone, AlienFxColor> colors)
 	{
 		var written = new List<AlienFxZone>();

@@ -89,41 +89,38 @@ internal sealed class AlienFxDeviceSession : IDisposable
 		}
 	}
 
-	public AlienFxDeviceStatus? ReadStatus()
+	public AlienFxDeviceStatus? ReadStatus() => Version switch
 	{
-		switch (Version)
-		{
-			case AlienFxProtocolVersion.V2:
-			case AlienFxProtocolVersion.V3:
-			{
-				Send(_channel.SetOutputReport, AlienFxProtocol.BuildV1Status(Version), "status request");
-				var buffer = new byte[AlienFxProtocol.GetReportLength(Version)];
-				return _channel.GetInputReport(buffer) ? new AlienFxDeviceStatus(buffer[0], buffer[0] == AlienFxProtocol.V1Ready) : null;
-			}
-
-			case AlienFxProtocolVersion.V4:
-			{
-				var buffer = new byte[AlienFxProtocol.V4ReportLength];
-				return _channel.GetInputReport(buffer)
-					? new AlienFxDeviceStatus(buffer[2], buffer[2] != 0 && buffer[2] != AlienFxProtocol.V4Busy)
-					: null;
-			}
-
-			case AlienFxProtocolVersion.V5:
-			{
-				Send(_channel.SetFeatureReport, AlienFxProtocol.BuildV5Status(), "status request");
-				var buffer = new byte[AlienFxProtocol.V5ReportLength];
-				buffer[0] = AlienFxProtocol.V5ReportId;
-				return _channel.GetFeatureReport(buffer) ? new AlienFxDeviceStatus(buffer[2], buffer[2] != AlienFxProtocol.V5WaitUpdate) : null;
-			}
-
-			default:
-				return null;
-		}
-	}
+		AlienFxProtocolVersion.V2 or AlienFxProtocolVersion.V3 => ReadV1Status(),
+		AlienFxProtocolVersion.V4 => ReadV4Status(),
+		AlienFxProtocolVersion.V5 => ReadV5Status(),
+		_ => null,
+	};
 
 	public void Dispose() => _channel.Dispose();
 
+	private AlienFxDeviceStatus? ReadV1Status()
+	{
+		Send(_channel.SetOutputReport, AlienFxProtocol.BuildV1Status(Version), "status request");
+		var buffer = new byte[AlienFxProtocol.GetReportLength(Version)];
+		return _channel.GetInputReport(buffer) ? new AlienFxDeviceStatus(buffer[0], buffer[0] == AlienFxProtocol.V1Ready) : null;
+	}
+
+	private AlienFxDeviceStatus? ReadV4Status()
+	{
+		var buffer = new byte[AlienFxProtocol.V4ReportLength];
+		return _channel.GetInputReport(buffer)
+			? new AlienFxDeviceStatus(buffer[2], buffer[2] != 0 && buffer[2] != AlienFxProtocol.V4Busy)
+			: null;
+	}
+
+	private AlienFxDeviceStatus? ReadV5Status()
+	{
+		Send(_channel.SetFeatureReport, AlienFxProtocol.BuildV5Status(), "status request");
+		var buffer = new byte[AlienFxProtocol.V5ReportLength];
+		buffer[0] = AlienFxProtocol.V5ReportId;
+		return _channel.GetFeatureReport(buffer) ? new AlienFxDeviceStatus(buffer[2], buffer[2] != AlienFxProtocol.V5WaitUpdate) : null;
+	}
 	private void WriteV1(IReadOnlyDictionary<int, AlienFxColor> lights)
 	{
 		Send(_channel.SetOutputReport, AlienFxProtocol.BuildV1Reset(Version), "reset");
@@ -196,9 +193,9 @@ internal sealed class AlienFxDeviceSession : IDisposable
 		}
 	}
 
-	private void Send(Func<byte[], bool> send, byte[] report, string what)
+	private void Send(Func<byte[], bool> transmit, byte[] report, string what)
 	{
-		if (!send(report))
+		if (!transmit(report))
 		{
 			throw new InvalidOperationException(
 				$"AlienFX device {Descriptor.VendorId:X4}:{Descriptor.ProductId:X4} (protocol {Version}) rejected the {what} report.");

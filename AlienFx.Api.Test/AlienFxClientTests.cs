@@ -99,23 +99,43 @@ public sealed class AlienFxClientTests
 
 		public AlienFxCapabilities Capabilities { get; } = new([], []);
 
+		public List<CancellationToken> ReceivedTokens { get; } = [];
+
+		public List<AlienFxZone> ReadZones { get; } = [];
+
 		public Task EnsureConnectedAsync(CancellationToken cancellationToken)
 		{
+			ReceivedTokens.Add(cancellationToken);
 			EnsureConnectedCalls++;
 			return Task.CompletedTask;
 		}
 
 		public Task<IReadOnlyList<AlienFxZone>> ApplyAsync(IReadOnlyDictionary<AlienFxZone, AlienFxColor> colors, CancellationToken cancellationToken)
 		{
+			ReceivedTokens.Add(cancellationToken);
 			LastColors = colors;
 			return Task.FromResult(WrittenZones ?? colors.Keys.ToArray());
 		}
 
-		public Task<int> ApplyKeysAsync(IReadOnlyDictionary<AlienFxKey, AlienFxColor> keys, CancellationToken cancellationToken) => Task.FromResult(keys.Count);
+		public Task<int> ApplyKeysAsync(IReadOnlyDictionary<AlienFxKey, AlienFxColor> keys, CancellationToken cancellationToken)
+		{
+			ReceivedTokens.Add(cancellationToken);
+			return Task.FromResult(keys.Count);
+		}
 
-		public Task<AlienFxColor?> TryReadZoneColorAsync(AlienFxZone zone, CancellationToken cancellationToken) => Task.FromResult(ReadColor);
+		public Task<AlienFxColor?> TryReadZoneColorAsync(AlienFxZone zone, CancellationToken cancellationToken)
+		{
+			ReceivedTokens.Add(cancellationToken);
+			ReadZones.Add(zone);
+			return Task.FromResult(ReadColor);
+		}
 
-		public Task<AlienFxDeviceStatus?> TryReadStatusAsync(AlienFxZone zone, CancellationToken cancellationToken) => Task.FromResult<AlienFxDeviceStatus?>(null);
+		public Task<AlienFxDeviceStatus?> TryReadStatusAsync(AlienFxZone zone, CancellationToken cancellationToken)
+		{
+			ReceivedTokens.Add(cancellationToken);
+			ReadZones.Add(zone);
+			return Task.FromResult<AlienFxDeviceStatus?>(null);
+		}
 
 		public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 	}

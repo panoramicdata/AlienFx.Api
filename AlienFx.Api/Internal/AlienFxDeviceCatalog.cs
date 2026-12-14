@@ -81,36 +81,16 @@ internal static class AlienFxDeviceCatalog
 	public static AlienFxClassification Classify(HidDeviceDescriptor device, AlienFxClientOptions options)
 	{
 		var known = FindKnown(device, options);
-		AlienFxProtocolVersion? version;
-		string name;
-
-		if (known is not null)
+		var (version, name, skipReason) = Identify(device, known, options);
+		if (version is null)
 		{
-			version = known.Version;
-			name = known.Name;
-		}
-		else if (options.AllowUnknownDevices)
-		{
-			version = InferVersion(device);
-			name = "unknown (AllowUnknownDevices)";
-			if (version is null)
-			{
-				return AlienFxClassification.Skip($"{Describe(device)} skipped: unknown product id and its usage page/usage/report lengths do not identify a protocol version.");
-			}
-		}
-		else
-		{
-			return AlienFxClassification.Skip($"{Describe(device)} skipped: product id is not a known AlienFX controller (set AllowUnknownDevices to override).");
+			return AlienFxClassification.Skip(skipReason);
 		}
 
-		if (!AlienFxProtocol.IsWritable(version.Value))
+		var rejection = RejectReason(version.Value, name, device);
+		if (rejection.Length > 0)
 		{
-			return AlienFxClassification.Skip($"{Describe(device)} skipped: recognised as protocol {version} ({name}) but writing that protocol is not supported.");
-		}
-
-		if (!MatchesInterface(version.Value, device))
-		{
-			return AlienFxClassification.Skip($"{Describe(device)} skipped: not the {version} lighting interface of {name} (wrong usage page/usage/report length).");
+			return AlienFxClassification.Skip(rejection);
 		}
 
 		var zones = ResolveZones(version.Value, known, options);
@@ -122,6 +102,40 @@ internal static class AlienFxDeviceCatalog
 		return new AlienFxClassification(true, version.Value, zones, name, string.Empty) { KeyLightIds = known?.KeyLightIds };
 	}
 
+	/// <summary>Works out the protocol version from the table, or from the interface shape when unknown devices are allowed.</summary>
+	private static (AlienFxProtocolVersion? Version, string Name, string SkipReason) Identify(
+		HidDeviceDescriptor device,
+		AlienFxKnownDevice? known,
+		AlienFxClientOptions options)
+	{
+		if (known is not null)
+		{
+			return (known.Version, known.Name, string.Empty);
+		}
+
+		if (!options.AllowUnknownDevices)
+		{
+			return (null, string.Empty, $"{Describe(device)} skipped: product id is not a known AlienFX controller (set AllowUnknownDevices to override).");
+		}
+
+		var inferred = InferVersion(device);
+		return inferred is null
+			? (null, string.Empty, $"{Describe(device)} skipped: unknown product id and its usage page/usage/report lengths do not identify a protocol version.")
+			: (inferred, "unknown (AllowUnknownDevices)", string.Empty);
+	}
+
+	/// <summary>Returns why a device of this version must not be written, or an empty string when it may be.</summary>
+	private static string RejectReason(AlienFxProtocolVersion version, string name, HidDeviceDescriptor device)
+	{
+		if (!AlienFxProtocol.IsWritable(version))
+		{
+			return $"{Describe(device)} skipped: recognised as protocol {version} ({name}) but writing that protocol is not supported.";
+		}
+
+		return MatchesInterface(version, device)
+			? string.Empty
+			: $"{Describe(device)} skipped: not the {version} lighting interface of {name} (wrong usage page/usage/report length).";
+	}
 	public static string Describe(HidDeviceDescriptor device) =>
 		$"HID {device.VendorId:X4}:{device.ProductId:X4} usage {device.UsagePage:X4}/{device.Usage:X4} out={device.OutputReportLength} feat={device.FeatureReportLength}";
 
