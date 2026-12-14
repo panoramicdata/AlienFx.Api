@@ -10,7 +10,7 @@
     <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>alienfx;alienware;lighting;hid;keyboard;rgb</PackageTags>
-    <PackageReleaseNotes>See PLAN.md and repository history for current release scope.</PackageReleaseNotes>
+    <PackageReleaseNotes>1.1.0: writes only to the device that owns each zone, one protocol version per device, capability reporting, AWCC detection. See CHANGELOG.md.</PackageReleaseNotes>
     <LangVersion>latest</LangVersion>
     <WarningsNotAsErrors>NU1605;VSSpell001</WarningsNotAsErrors>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
