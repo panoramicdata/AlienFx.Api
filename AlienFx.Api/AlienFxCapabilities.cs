@@ -12,6 +12,8 @@ namespace AlienFx.Api;
 /// <param name="SupportedZones">Zones this device owns and will be written to.</param>
 /// <param name="CanReadZoneColor">True when the live colour of a zone can be read back from this device.</param>
 /// <param name="CanReadDeviceStatus">True when the device answers a ready/busy status query.</param>
+/// <param name="SupportsPerKeyColors">True when keys can be coloured individually with <see cref="AlienFxClient.SetKeyColorsAsync"/>.</param>
+/// <param name="SupportedKeys">The keys this device can colour individually (empty when it is not a per-key keyboard).</param>
 public sealed record AlienFxDeviceInfo(
 	int VendorId,
 	int ProductId,
@@ -21,7 +23,9 @@ public sealed record AlienFxDeviceInfo(
 	string DevicePath,
 	IReadOnlyList<AlienFxZone> SupportedZones,
 	bool CanReadZoneColor,
-	bool CanReadDeviceStatus);
+	bool CanReadDeviceStatus,
+	bool SupportsPerKeyColors,
+	IReadOnlyList<AlienFxKey> SupportedKeys);
 
 /// <summary>
 /// What the connected hardware can do.
@@ -41,6 +45,12 @@ public sealed record AlienFxCapabilities(
 
 	/// <summary>True when at least one selected device answers a ready/busy status query.</summary>
 	public bool CanReadDeviceStatus => Devices.Any(d => d.CanReadDeviceStatus);
+
+	/// <summary>True when at least one selected device accepts per-key colours.</summary>
+	public bool SupportsPerKeyColors => Devices.Any(d => d.SupportsPerKeyColors);
+
+	/// <summary>The keys that can be coloured individually, across all selected devices.</summary>
+	public IReadOnlyList<AlienFxKey> SupportedKeys => Devices.SelectMany(d => d.SupportedKeys).Distinct().Order().ToArray();
 
 	/// <summary>The zones that will actually be written, across all selected devices.</summary>
 	public IReadOnlyList<AlienFxZone> SupportedZones => Devices.SelectMany(d => d.SupportedZones).Distinct().OrderBy(z => (int)z).ToArray();

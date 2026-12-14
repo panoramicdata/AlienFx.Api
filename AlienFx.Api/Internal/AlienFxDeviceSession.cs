@@ -18,6 +18,7 @@ internal sealed class AlienFxDeviceSession : IDisposable
 		Version = classification.Version;
 		Zones = classification.Zones;
 		Name = classification.Name;
+		KeyLightIds = classification.KeyLightIds;
 		_channel = channel;
 		_readyDelayMilliseconds = readyDelayMilliseconds;
 	}
@@ -27,6 +28,16 @@ internal sealed class AlienFxDeviceSession : IDisposable
 	public AlienFxProtocolVersion Version { get; }
 
 	public string Name { get; }
+
+	public IReadOnlyDictionary<AlienFxKey, int>? KeyLightIds { get; }
+
+	public bool SupportsPerKey => KeyLightIds is { Count: > 0 };
+
+	/// <summary>Writes individual keys, all in as few reports as the protocol allows.</summary>
+	public void WriteKeys(IReadOnlyDictionary<AlienFxKey, AlienFxColor> keys)
+	{
+		WriteLights(keys.ToDictionary(kv => KeyLightIds![kv.Key], kv => kv.Value));
+	}
 
 	public IReadOnlyDictionary<AlienFxZone, IReadOnlyList<int>> Zones { get; }
 
@@ -39,21 +50,39 @@ internal sealed class AlienFxDeviceSession : IDisposable
 		Descriptor.Path,
 		Zones.Keys.OrderBy(z => (int)z).ToArray(),
 		CanReadZoneColor: false,
-		CanReadDeviceStatus: AlienFxProtocol.CanReadStatus(Version));
+		CanReadDeviceStatus: AlienFxProtocol.CanReadStatus(Version),
+		SupportsPerKeyColors: SupportsPerKey,
+		SupportedKeys: KeyLightIds?.Keys.Order().ToArray() ?? []);
 
+	/// <summary>Writes zone colours. Where zones overlap, the higher-numbered zone wins.</summary>
 	public void Write(IReadOnlyDictionary<AlienFxZone, AlienFxColor> colors)
+	{
+		var lights = new Dictionary<int, AlienFxColor>();
+		foreach (var (zone, color) in colors.OrderBy(kv => (int)kv.Key))
+		{
+			foreach (var id in Zones[zone])
+			{
+				lights[id] = color;
+			}
+		}
+
+		WriteLights(lights);
+	}
+
+	/// <summary>Writes individual light ids.</summary>
+	public void WriteLights(IReadOnlyDictionary<int, AlienFxColor> lights)
 	{
 		switch (Version)
 		{
 			case AlienFxProtocolVersion.V2:
 			case AlienFxProtocolVersion.V3:
-				WriteV1(colors);
+				WriteV1(lights);
 				break;
 			case AlienFxProtocolVersion.V4:
-				WriteV4(colors);
+				WriteV4(lights);
 				break;
 			case AlienFxProtocolVersion.V5:
-				WriteV5(colors);
+				WriteV5(lights);
 				break;
 			default:
 				throw new NotSupportedException($"Protocol {Version} is not supported for writing.");
@@ -95,15 +124,15 @@ internal sealed class AlienFxDeviceSession : IDisposable
 
 	public void Dispose() => _channel.Dispose();
 
-	private void WriteV1(IReadOnlyDictionary<AlienFxZone, AlienFxColor> colors)
+	private void WriteV1(IReadOnlyDictionary<int, AlienFxColor> lights)
 	{
 		Send(_channel.SetOutputReport, AlienFxProtocol.BuildV1Reset(Version), "reset");
 		WaitUntilReady();
 
 		byte chain = 1;
-		foreach (var (zone, color) in colors)
+		foreach (var (color, ids) in GroupByColor(lights))
 		{
-			var mask = Zones[zone].Aggregate(0, (m, id) => m | (1 << id));
+			var mask = ids.Aggregate(0, (m, id) => m | (1 << id));
 			Send(_channel.SetOutputReport, AlienFxProtocol.BuildV1SetColor(Version, chain, mask, color), "set colour");
 			Send(_channel.SetOutputReport, AlienFxProtocol.BuildV1Loop(Version), "loop");
 			chain++;
@@ -113,13 +142,13 @@ internal sealed class AlienFxDeviceSession : IDisposable
 		WaitUntilReady();
 	}
 
-	private void WriteV4(IReadOnlyDictionary<AlienFxZone, AlienFxColor> colors)
+	private void WriteV4(IReadOnlyDictionary<int, AlienFxColor> lights)
 	{
 		WaitUntilReady();
 		Send(_channel.SetOutputReport, AlienFxProtocol.BuildV4Control(4), "control remove");
 		Send(_channel.SetOutputReport, AlienFxProtocol.BuildV4Control(1), "control start");
 
-		foreach (var (color, ids) in GroupByColor(colors))
+		foreach (var (color, ids) in GroupByColor(lights))
 		{
 			foreach (var chunk in ids.Chunk(AlienFxProtocol.V4MaxLightsPerReport))
 			{
@@ -130,17 +159,15 @@ internal sealed class AlienFxDeviceSession : IDisposable
 		Send(_channel.SetOutputReport, AlienFxProtocol.BuildV4Control(3), "control play");
 	}
 
-	private void WriteV5(IReadOnlyDictionary<AlienFxZone, AlienFxColor> colors)
+	private void WriteV5(IReadOnlyDictionary<int, AlienFxColor> lights)
 	{
 		Send(_channel.SetFeatureReport, AlienFxProtocol.BuildV5Reset(), "reset");
 		ReadStatus();
 
-		foreach (var (color, ids) in GroupByColor(colors))
+		// Every light block carries its own colour, so lights are packed 15 per report regardless of colour.
+		foreach (var chunk in lights.OrderBy(kv => kv.Key).Chunk(AlienFxProtocol.V5MaxLightsPerReport))
 		{
-			foreach (var chunk in ids.Chunk(AlienFxProtocol.V5MaxLightsPerReport))
-			{
-				Send(_channel.SetFeatureReport, AlienFxProtocol.BuildV5SetColor(color, chunk), "set colour");
-			}
+			Send(_channel.SetFeatureReport, AlienFxProtocol.BuildV5SetColor(chunk.Select(kv => (kv.Key, kv.Value)).ToArray()), "set colour");
 		}
 
 		Send(_channel.SetFeatureReport, AlienFxProtocol.BuildV5Loop(), "loop");
@@ -148,10 +175,10 @@ internal sealed class AlienFxDeviceSession : IDisposable
 	}
 
 	/// <summary>Light ids to write, grouped by colour. Only zones this device owns are present.</summary>
-	private IEnumerable<(AlienFxColor Color, int[] Ids)> GroupByColor(IReadOnlyDictionary<AlienFxZone, AlienFxColor> colors) =>
-		colors
+	private static IEnumerable<(AlienFxColor Color, int[] Ids)> GroupByColor(IReadOnlyDictionary<int, AlienFxColor> lights) =>
+		lights
 			.GroupBy(kv => kv.Value)
-			.Select(g => (g.Key, g.SelectMany(kv => Zones[kv.Key]).Distinct().ToArray()));
+			.Select(g => (g.Key, g.Select(kv => kv.Key).OrderBy(id => id).ToArray()));
 
 	private void WaitUntilReady()
 	{

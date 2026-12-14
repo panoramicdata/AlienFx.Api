@@ -8,7 +8,7 @@ public sealed class AlienFxProfilesTests
 	public void LegacyAllAlwaysAll_ContainsAllKnownZones()
 	{
 		var profile = AlienFxProfiles.LegacyAllAlwaysAll;
-		var expected = AlienFx.Api.Internal.AlienFxProtocol.GetKnownLightingZones();
+		var expected = AlienFx.Api.Internal.AlienFxProtocol.GetDefaultLightingZones();
 
 		Assert.Equal(expected.Count, profile.ZoneColors.Count);
 		foreach (var zone in expected)

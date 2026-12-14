@@ -67,6 +67,14 @@ public sealed class AlienFxProtocolTests
 	}
 
 	[Fact]
+	public void V5_SetColor_CanGiveEachLightItsOwnColour()
+	{
+		var packet = AlienFxProtocol.BuildV5SetColor([(21, AlienFxColor.FromRgb(1, 2, 3)), (74, AlienFxColor.FromRgb(4, 5, 6))]);
+
+		Assert.Equal(new byte[] { 22, 1, 2, 3, 75, 4, 5, 6 }, packet[4..12]);
+	}
+
+	[Fact]
 	public void V4_SetColor_RejectsTooManyLights()
 	{
 		Assert.Throws<ArgumentOutOfRangeException>(() => AlienFxProtocol.BuildV4SetColor(Color, Enumerable.Range(0, 27).ToArray()));
@@ -91,46 +99,5 @@ public sealed class AlienFxProtocolTests
 	{
 		Assert.False(AlienFxProtocol.IsWritable(version));
 		Assert.Throws<NotSupportedException>(() => AlienFxProtocol.GetReportLength(version));
-	}
-
-	[Fact]
-	public void BuildLoopPacket_UsesLoopCommand()
-	{
-		var packet = AlienFxProtocol.BuildLoopPacket(12);
-		Assert.Equal((byte)0x02, packet[0]);
-		Assert.Equal((byte)0x04, packet[1]);
-	}
-
-	[Fact]
-	public void BuildSetColorPacket_UnknownZone_ThrowsNotSupportedException()
-	{
-		Assert.Throws<NotSupportedException>(() => AlienFxProtocol.BuildSetColorPacket((AlienFxZone)99, AlienFxColor.FromRgb(1, 2, 3), 12));
-	}
-
-	[Fact]
-	public void BuildSetColorPacket_MacroKeys_UsesCommand0x83()
-	{
-		var packet = AlienFxProtocol.BuildSetColorPacket(AlienFxZone.MacroKeys, AlienFxColor.FromRgb(1, 2, 3), 12);
-		Assert.Equal((byte)0x83, packet[1]);
-	}
-
-	[Fact]
-	public void BuildSetColorPacket_PowerButton_UsesCommand0x01AndLocationByte()
-	{
-		var packet = AlienFxProtocol.BuildSetColorPacket(AlienFxZone.PowerButton, AlienFxColor.FromRgb(1, 2, 3), 12);
-		Assert.Equal((byte)0x01, packet[1]);
-		Assert.Equal((byte)0x01, packet[4]);
-	}
-
-	[Fact]
-	public void EmptyPacket_RejectsShortLength()
-	{
-		Assert.Throws<ArgumentOutOfRangeException>(() => AlienFxProtocol.EmptyPacket(8));
-	}
-
-	[Fact]
-	public void EmptyPacket_ReturnsRequestedLength()
-	{
-		Assert.Equal(9, AlienFxProtocol.EmptyPacket(9).Length);
 	}
 }

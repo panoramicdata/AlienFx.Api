@@ -11,7 +11,7 @@ public sealed class AlienFxClientTests
 		var transport = new FakeTransport();
 		var client = new AlienFxClient(new AlienFxClientOptions { InitialProfile = AlienFxProfiles.PanoramicTeal }, transport);
 
-		var profile = await client.GetProfileAsync(CancellationToken.None);
+		var profile = await client.GetProfileAsync(TestContext.Current.CancellationToken);
 		Assert.Equal("PanoramicTeal", profile.Name);
 	}
 
@@ -22,11 +22,11 @@ public sealed class AlienFxClientTests
 		var client = new AlienFxClient(new AlienFxClientOptions(), transport);
 		var profile = AlienFxProfiles.AllWhite;
 
-		await client.SetProfileAsync(profile, CancellationToken.None);
+		await client.SetProfileAsync(profile, TestContext.Current.CancellationToken);
 
 		Assert.True(transport.EnsureConnectedCalls > 0);
 		Assert.Equal(profile.ZoneColors.Count, transport.LastColors?.Count);
-		Assert.Equal("AllWhite", (await client.GetProfileAsync(CancellationToken.None)).Name);
+		Assert.Equal("AllWhite", (await client.GetProfileAsync(TestContext.Current.CancellationToken)).Name);
 	}
 
 	[Fact]
@@ -35,7 +35,7 @@ public sealed class AlienFxClientTests
 		var transport = new FakeTransport();
 		var client = new AlienFxClient(new AlienFxClientOptions(), transport);
 
-		await client.SetProfileAsync("AllWhite", CancellationToken.None);
+		await client.SetProfileAsync("AllWhite", TestContext.Current.CancellationToken);
 		Assert.NotNull(transport.LastColors);
 	}
 
@@ -45,8 +45,8 @@ public sealed class AlienFxClientTests
 		var transport = new FakeTransport { WrittenZones = [] };
 		var client = new AlienFxClient(new AlienFxClientOptions(), transport);
 
-		await Assert.ThrowsAsync<InvalidOperationException>(() => client.SetProfileAsync(AlienFxProfiles.AllWhite, CancellationToken.None));
-		Assert.Equal("AllWhite", (await client.GetProfileAsync(CancellationToken.None)).Name);
+		await Assert.ThrowsAsync<InvalidOperationException>(() => client.SetProfileAsync(AlienFxProfiles.AllWhite, TestContext.Current.CancellationToken));
+		Assert.Equal("AllWhite", (await client.GetProfileAsync(TestContext.Current.CancellationToken)).Name);
 	}
 
 	[Fact]
@@ -55,8 +55,8 @@ public sealed class AlienFxClientTests
 		var transport = new FakeTransport { WrittenZones = [] };
 		var client = new AlienFxClient(new AlienFxClientOptions { ThrowIfDeviceNotFound = false }, transport);
 
-		await client.SetProfileAsync(AlienFxProfiles.PanoramicTeal, CancellationToken.None);
-		Assert.Equal("PanoramicTeal", (await client.GetProfileAsync(CancellationToken.None)).Name);
+		await client.SetProfileAsync(AlienFxProfiles.PanoramicTeal, TestContext.Current.CancellationToken);
+		Assert.Equal("PanoramicTeal", (await client.GetProfileAsync(TestContext.Current.CancellationToken)).Name);
 	}
 
 	[Fact]
@@ -64,8 +64,8 @@ public sealed class AlienFxClientTests
 	{
 		var client = new AlienFxClient(new AlienFxClientOptions(), new FakeTransport());
 
-		Assert.Null(await client.TryGetZoneColorAsync(AlienFxZone.AlienBackLogo, CancellationToken.None));
-		var capabilities = await client.GetCapabilitiesAsync(CancellationToken.None);
+		Assert.Null(await client.TryGetZoneColorAsync(AlienFxZone.AlienBackLogo, TestContext.Current.CancellationToken));
+		var capabilities = await client.GetCapabilitiesAsync(TestContext.Current.CancellationToken);
 		Assert.False(capabilities.CanReadZoneColor);
 	}
 
@@ -75,14 +75,14 @@ public sealed class AlienFxClientTests
 		var expected = AlienFxColor.FromRgb(4, 5, 6);
 		var client = new AlienFxClient(new AlienFxClientOptions(), new FakeTransport { ReadColor = expected });
 
-		Assert.Equal(expected, await client.TryGetZoneColorAsync(AlienFxZone.AlienBackLogo, CancellationToken.None));
+		Assert.Equal(expected, await client.TryGetZoneColorAsync(AlienFxZone.AlienBackLogo, TestContext.Current.CancellationToken));
 	}
 
 	[Fact]
 	public async Task GetProfileAsync_IsNotTheHardwareState_WhenCapabilityIsFalse()
 	{
 		var client = new AlienFxClient(new AlienFxClientOptions(), new FakeTransport());
-		var capabilities = await client.GetCapabilitiesAsync(CancellationToken.None);
+		var capabilities = await client.GetCapabilitiesAsync(TestContext.Current.CancellationToken);
 
 		Assert.False(capabilities.CanReadZoneColor);
 	}
@@ -110,6 +110,8 @@ public sealed class AlienFxClientTests
 			LastColors = colors;
 			return Task.FromResult(WrittenZones ?? colors.Keys.ToArray());
 		}
+
+		public Task<int> ApplyKeysAsync(IReadOnlyDictionary<AlienFxKey, AlienFxColor> keys, CancellationToken cancellationToken) => Task.FromResult(keys.Count);
 
 		public Task<AlienFxColor?> TryReadZoneColorAsync(AlienFxZone zone, CancellationToken cancellationToken) => Task.FromResult(ReadColor);
 

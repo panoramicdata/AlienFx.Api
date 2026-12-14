@@ -7,7 +7,7 @@ namespace AlienFx.Api;
 /// </summary>
 public static class AlienFxProfiles
 {
-	private static readonly IReadOnlyList<AlienFxZone> AllZones = AlienFxProtocol.GetKnownLightingZones();
+	private static readonly IReadOnlyList<AlienFxZone> AllZones = AlienFxProtocol.GetDefaultLightingZones();
 
 	public static AlienFxProfile AllWhite => AllZonesSolid(AlienFxColor.FromHex("#FFFFFF"), "AllWhite");
 

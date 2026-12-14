@@ -16,4 +16,14 @@ public sealed record AlienFxKnownDevice(
 	int ProductId,
 	AlienFxProtocolVersion Version,
 	string Name,
-	IReadOnlyDictionary<AlienFxZone, IReadOnlyList<int>>? ZoneLightIds = null);
+	IReadOnlyDictionary<AlienFxZone, IReadOnlyList<int>>? ZoneLightIds = null)
+{
+	/// <summary>
+	/// Map from logical key to this controller's light id, for per-key devices. Null when the device is not a per-key keyboard.
+	/// Keys not in the map are unsupported by this device and are never written.
+	/// </summary>
+	public IReadOnlyDictionary<AlienFxKey, int>? KeyLightIds { get; init; }
+
+	/// <summary>True when keys can be coloured individually through <see cref="AlienFxClient.SetKeyColorsAsync"/>.</summary>
+	public bool SupportsPerKeyColors => KeyLightIds is { Count: > 0 };
+}

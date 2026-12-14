@@ -39,6 +39,12 @@ internal sealed class AlienFxHidTransport : IAlienFxTransport
 		return Task.Run(() => Apply(colors), cancellationToken);
 	}
 
+	public Task<int> ApplyKeysAsync(IReadOnlyDictionary<AlienFxKey, AlienFxColor> keys, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+		return Task.Run(() => ApplyKeys(keys), cancellationToken);
+	}
+
 	public Task<AlienFxColor?> TryReadZoneColorAsync(AlienFxZone zone, CancellationToken cancellationToken)
 	{
 		// None of the supported protocol families has a colour query: the status query only reports ready/busy.
@@ -92,7 +98,7 @@ internal sealed class AlienFxHidTransport : IAlienFxTransport
 			var owned = classification.Zones
 				.Where(kv => claimed.Add(kv.Key))
 				.ToDictionary(kv => kv.Key, kv => kv.Value);
-			if (owned.Count == 0)
+			if (owned.Count == 0 && classification.KeyLightIds is not { Count: > 0 })
 			{
 				channel.Dispose();
 				Note($"{AlienFxDeviceCatalog.Describe(descriptor)} skipped: all its zones are already owned by another device.");
@@ -143,10 +149,44 @@ internal sealed class AlienFxHidTransport : IAlienFxTransport
 			written.AddRange(subset.Keys);
 		}
 
+		if (written.Contains(AlienFxZone.PowerButton))
+		{
+			Note("PowerButton was written: this volatile colour overrides the power LED's AC/battery indication until the firmware or Alienware Command Center re-applies its own state (power-state change, sleep/wake or reboot). Nothing persistent is programmed.");
+		}
+
 		var unowned = colors.Keys.Except(written).OrderBy(z => (int)z).ToArray();
 		if (unowned.Length > 0)
 		{
 			Note($"Zones not owned by any selected device were ignored: {string.Join(", ", unowned)}.");
+		}
+
+		Capabilities = Capabilities with { Diagnostics = _diagnostics.ToArray() };
+
+		return written;
+	}
+
+	private int ApplyKeys(IReadOnlyDictionary<AlienFxKey, AlienFxColor> keys)
+	{
+		var written = 0;
+		var handled = new HashSet<AlienFxKey>();
+		foreach (var session in _sessions.Where(s => s.SupportsPerKey))
+		{
+			var subset = keys
+				.Where(kv => session.KeyLightIds!.ContainsKey(kv.Key) && handled.Add(kv.Key))
+				.ToDictionary(kv => kv.Key, kv => kv.Value);
+			if (subset.Count == 0)
+			{
+				continue;
+			}
+
+			session.WriteKeys(subset);
+			written += subset.Count;
+		}
+
+		var unsupported = keys.Keys.Where(k => !handled.Contains(k)).Order().ToArray();
+		if (unsupported.Length > 0)
+		{
+			Note($"Keys not supported by any selected device were ignored: {string.Join(", ", unsupported)}.");
 			Capabilities = Capabilities with { Diagnostics = _diagnostics.ToArray() };
 		}
 

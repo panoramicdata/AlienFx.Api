@@ -109,8 +109,42 @@ Anything else is **skipped and logged** (see `AlienFxClient.Diagnostics` and `Al
 | V2 | old Alienware | 9-byte output reports | writable |
 | V3 | old Alienware | 12-byte output reports | writable |
 | V4 | modern Alienware laptops (for example M16 R1, `187C:0551`) | 34-byte output reports | writable |
-| V5 | Darfon RGB keyboards (for example `0D62:D2B0`) | 64-byte feature reports, usage `0xCC` | writable, needs a zone map |
+| V5 | Darfon RGB keyboards (for example `0D62:D2B0`) | 64-byte feature reports, usage `0xCC` | writable |
 | V6 to V8 | monitors, mice, external keyboards | 65-byte reports | recognised, not written |
+
+### Known devices and zones
+
+| Device | Protocol | Collection written | Zones |
+| --- | --- | --- | --- |
+| `187C:0551` Alienware M16 R1 controller | V4 | usage page `0xFF00` / usage `0x01`, 34-byte output | `AlienBackLogo` (Alienhead), `StadiumTop`, `StadiumBottom`, `PowerButton` (opt-in, see below) |
+| `0D62:D2B0` Alienware Advanced keyboard | V5 | usage page `0xFF89` / usage `0xCC`, 64-byte feature | `Keyboard` (all 92 keys), `KeyboardFunctionKeys`, `KeyboardNumbers`, `KeyboardQwer`, `KeyboardWasd`; any single key via `SetKeyColorsAsync` |
+
+The keyboard exposes four HID collections; only the `0xCC` lighting collection is written, the others are skipped and logged.
+Where keyboard zones overlap in one profile the higher-numbered zone wins (`Keyboard` < `KeyboardFunctionKeys` < `KeyboardNumbers` < `KeyboardQwer` < `KeyboardWasd`), so a base colour plus group overrides works.
+### Per-key colour
+
+`AlienFxKey` is a *logical* key (`DigitOne` to `DigitZero`, `Enter`, `Escape`, `F1` to `F12`, `KeyA` to `KeyZ`, `LeftArrow`, `RightArrow`, `PageUp`, `PageDown`, `Space`, `UpArrow` and so on). Each device maps the keys it supports to its own light ids (`AlienFxKnownDevice.KeyLightIds`), so other per-key keyboards plug in by supplying a map through `AdditionalKnownDevices`.
+
+- `capabilities.SupportedKeys` / `AlienFxDeviceInfo.SupportedKeys` list what a device can colour. Keys it does not support are ignored and noted in `Diagnostics`.
+- `SetKeyColorsAsync(keys, ct)` is a batch call. On V5 every light block in a report carries its own colour, so up to 15 keys of any colours go in **one** report (a cue update of digits 1 to 5 plus Enter is one colour report plus reset, loop and apply). Send all changes for a frame in one call.
+- On `0D62:D2B0` the light ids come from the AWCC metadata. **Not addressable there:** `Space`, `UpArrow` and `DownArrow` have no AWCC light id (the JIS `Jp*` keys sit near the space bar). Hardware mapping was written and accepted by the device, but the colours cannot be confirmed visually by the library or its automated tests.
+
+#### Flashing and animation
+
+The V5 protocol as documented by the reference project has per-light colour only. Its pulse/breathe effects are keyboard-wide (a global effect command) and are not exposed here, and per-key firmware animation is not available. **Callers must animate**: for example slow-flash Enter by calling `SetKeyColorsAsync` with the on and off colours on a timer (a single small report each time).
+
+```csharp
+await client.SetProfileAsync(new AlienFxProfile("Alert", new Dictionary<AlienFxZone, AlienFxColor>
+{
+    [AlienFxZone.Keyboard] = AlienFxColor.FromHex("#0000FF"),
+    [AlienFxZone.KeyboardWasd] = AlienFxColor.FromHex("#00FF00"),
+}), ct);
+await client.SetKeyColorsAsync(new Dictionary<AlienFxKey, AlienFxColor> { [AlienFxKey.Escape] = AlienFxColor.FromHex("#FF0000") }, ct);
+```
+
+### The power LED is opt-in
+
+`AlienFxZone.PowerButton` is mapped on `187C:0551` (light id 4) but is **not** part of `AllWhite`, `PanoramicTeal`, `AllZonesSolid` or any other default zone set. It is written only when a profile names it. On some models the power LED also shows AC and battery state. AlienFx.Api writes it as an ordinary *volatile* colour (the same command as any other light) and deliberately does **not** run the power-state programming sequence that stores AC/battery profiles in firmware. So while you control it, the AC/battery indication is replaced by your colour; the firmware or AWCC resumes its own indication on the next power-state change, sleep/wake or reboot. No protocol command for `"return to firmware default now" was verified, so none is sent; to hand control back immediately, close your app and let AWCC re-apply its profile, or reboot. The library adds a diagnostic whenever it writes this zone.
 
 Protocol families and the vendor/report-length/usage conventions are based on the public reverse-engineering work in
 [alienfx-tools](https://github.com/T-Troll/alienfx-tools) (MIT) used as a reference; no code is copied. The built-in
@@ -146,7 +180,7 @@ var options = new AlienFxClientOptions
 var guessing = new AlienFxClientOptions { AllowUnknownDevices = true };
 ```
 
-`AlienFxClientOptions.ZoneLightIds` overrides the zone-to-light-id map (required for per-key V5 keyboards).
+`AlienFxClientOptions.ZoneLightIds` overrides the zone-to-light-id map (needed for unknown devices).
 
 ## Reading state back
 

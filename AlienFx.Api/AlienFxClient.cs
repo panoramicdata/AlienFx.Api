@@ -139,6 +139,32 @@ public sealed class AlienFxClient : IAsyncDisposable
 		}
 	}
 
+	/// <summary>
+	/// Colours individual keys of a per-key keyboard (for example the Alienware Advanced keyboard, 0D62:D2B0).
+	/// Keys are written only to the per-key device that owns them.
+	/// </summary>
+	public async Task SetKeyColorsAsync(IReadOnlyDictionary<AlienFxKey, AlienFxColor> keyColors, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(keyColors);
+		cancellationToken.ThrowIfCancellationRequested();
+
+		await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+		try
+		{
+			await _transport.EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+			var written = await _transport.ApplyKeysAsync(keyColors, cancellationToken).ConfigureAwait(false);
+			if (written == 0 && keyColors.Count > 0 && _options.ThrowIfDeviceNotFound)
+			{
+				throw new InvalidOperationException(
+					"No connected AlienFX device accepts per-key colours for these keys. " + string.Join(" ", _transport.Capabilities.Diagnostics));
+			}
+		}
+		finally
+		{
+			_gate.Release();
+		}
+	}
+
 	/// <summary>Applies a built-in profile by name.</summary>
 	public async Task SetProfileAsync(string builtInProfileName, CancellationToken cancellationToken)
 	{

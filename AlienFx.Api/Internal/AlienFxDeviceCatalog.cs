@@ -41,7 +41,8 @@ internal static class AlienFxDeviceCatalog
 	/// </summary>
 	public static readonly IReadOnlyList<AlienFxKnownDevice> KnownDevices =
 	[
-		// Alienware M16 R1 main lighting controller (AWCC model 0x1101): Alienhead, StadiumT, StadiumB. Power LED is left alone.
+		// Alienware M16 R1 main lighting controller (AWCC model 0x1101): Alienhead, StadiumT, StadiumB, Power.
+		// The power LED (light id 4) is mapped but opt-in: no default profile names it (see AlienFxProtocol.GetDefaultLightingZones).
 		new AlienFxKnownDevice(
 			DellVendorId,
 			0x0551,
@@ -52,12 +53,30 @@ internal static class AlienFxDeviceCatalog
 				[AlienFxZone.AlienBackLogo] = [2],
 				[AlienFxZone.StadiumTop] = [0],
 				[AlienFxZone.StadiumBottom] = [1],
+				[AlienFxZone.PowerButton] = [4],
 			}),
 
-		// Alienware M16 R1 Advanced keyboard (per-key). Recognised, but has no zone map, so it is never written
-		// unless the caller supplies AlienFxClientOptions.ZoneLightIds.
-		new AlienFxKnownDevice(DarfonVendorId, 0xD2B0, AlienFxProtocolVersion.V5, "Alienware Advanced keyboard (per-key)"),
+		// Alienware M16 R1 Advanced keyboard (per-key, V5). Only the usage 0xCC feature-report collection is written.
+		// Light ids come from the AWCC metadata (0x1101_AdvKB); the groups mirror AWCC's own key groups.
+		new AlienFxKnownDevice(
+			DarfonVendorId,
+			0xD2B0,
+			AlienFxProtocolVersion.V5,
+			"Alienware Advanced keyboard (per-key)",
+			AdvancedKeyboardZones())
+		{
+			KeyLightIds = Enum.GetValues<AlienFxKey>().Where(k => (int)k < 1000).ToDictionary(k => k, k => (int)k),
+		},
 	];
+
+	private static Dictionary<AlienFxZone, IReadOnlyList<int>> AdvancedKeyboardZones() => new()
+	{
+		[AlienFxZone.Keyboard] = Enum.GetValues<AlienFxKey>().Where(k => (int)k < 1000).Select(k => (int)k).ToArray(),
+		[AlienFxZone.KeyboardFunctionKeys] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+		[AlienFxZone.KeyboardNumbers] = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
+		[AlienFxZone.KeyboardQwer] = [42, 43, 44, 45],
+		[AlienFxZone.KeyboardWasd] = [43, 62, 63, 64],
+	};
 
 	public static AlienFxClassification Classify(HidDeviceDescriptor device, AlienFxClientOptions options)
 	{
@@ -95,12 +114,12 @@ internal static class AlienFxDeviceCatalog
 		}
 
 		var zones = ResolveZones(version.Value, known, options);
-		if (zones.Count == 0)
+		if (zones.Count == 0 && known?.KeyLightIds is not { Count: > 0 })
 		{
 			return AlienFxClassification.Skip($"{Describe(device)} skipped: {name} has no zone map (provide AlienFxClientOptions.ZoneLightIds).");
 		}
 
-		return new AlienFxClassification(true, version.Value, zones, name, string.Empty);
+		return new AlienFxClassification(true, version.Value, zones, name, string.Empty) { KeyLightIds = known?.KeyLightIds };
 	}
 
 	public static string Describe(HidDeviceDescriptor device) =>
@@ -186,6 +205,8 @@ internal sealed record AlienFxClassification(
 	string Name,
 	string SkipReason)
 {
+	public IReadOnlyDictionary<AlienFxKey, int>? KeyLightIds { get; init; }
+
 	public static AlienFxClassification Skip(string reason) =>
 		new(false, default, new Dictionary<AlienFxZone, IReadOnlyList<int>>(), string.Empty, reason);
 }

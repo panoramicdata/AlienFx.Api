@@ -19,7 +19,14 @@
 - `AlienFxZone.StadiumTop` and `AlienFxZone.StadiumBottom` (lid light bars on newer laptops).
 - Fake-HID unit tests; a real-hardware test gated by `ALIENFX_HARDWARE_TESTS=1`.
 
+- Alienware Advanced keyboard (`0D62:D2B0`, V5) support: `Keyboard` and AWCC group zones (`KeyboardFunctionKeys`, `KeyboardNumbers`, `KeyboardQwer`, `KeyboardWasd`), per-key `AlienFxKey` and `AlienFxClient.SetKeyColorsAsync`. Only its `0xCC` lighting collection is written.
+- Logical per-key API: `AlienFxKey` (digits, Enter, Space, Escape, F1 to F12, letters, arrows, PageUp/PageDown), per-device `KeyLightIds` maps, `SupportedKeys` capability, and a batch `SetKeyColorsAsync` that packs 15 keys of any colours per V5 report. No firmware per-key animation exists in V5; callers animate.
+- `AlienFxZone.PowerButton` is writable on `187C:0551` as an opt-in volatile colour; it is excluded from built-in and all-zones profiles (`AlienFxProtocol.GetDefaultLightingZones`).
+
 ### Changed
+
+- `AllZonesSolid` (and built-in profiles) no longer include `PowerButton`.
+- Merged main's NuGet governance changes (net11.0, Windows CI, xunit v3); the legacy `AlienFxUsbTransport` and its tests were replaced by the new transport and its tests.
 
 - `AlienFxClientOptions.VendorId` is now an optional filter (default null) and `ProductId` an optional filter; `ReportLength` was removed (the length follows the protocol version).
 - Output and feature reports are sent with `HidD_SetOutputReport` / `HidD_SetFeature`; HidSharp is used for enumeration only.

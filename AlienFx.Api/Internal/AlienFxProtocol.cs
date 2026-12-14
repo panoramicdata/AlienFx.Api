@@ -26,6 +26,12 @@ internal static class AlienFxProtocol
 
 	public static IReadOnlyList<AlienFxZone> GetKnownLightingZones() => Enum.GetValues<AlienFxZone>().OrderBy(z => (int)z).ToArray();
 
+	/// <summary>
+	/// Zones included in built-in and "all zones" profiles. The power button is excluded: on some models it also carries AC and battery state,
+	/// so it is only written when a profile names <see cref="AlienFxZone.PowerButton"/>.
+	/// </summary>
+	public static IReadOnlyList<AlienFxZone> GetDefaultLightingZones() => GetKnownLightingZones().Where(z => z != AlienFxZone.PowerButton).ToArray();
+
 	public static int GetReportLength(AlienFxProtocolVersion version) => version switch
 	{
 		AlienFxProtocolVersion.V2 => V2ReportLength,
@@ -126,22 +132,26 @@ internal static class AlienFxProtocol
 	public static byte[] BuildV5Status() => V5Packet(0x93);
 
 	/// <summary>Builds a V5 colour report for up to <see cref="V5MaxLightsPerReport"/> lights.</summary>
-	public static byte[] BuildV5SetColor(AlienFxColor color, IReadOnlyList<int> lightIds)
+	public static byte[] BuildV5SetColor(AlienFxColor color, IReadOnlyList<int> lightIds) =>
+		BuildV5SetColor(lightIds.Select(id => (id, color)).ToArray());
+
+	/// <summary>Builds a V5 colour report giving each light its own colour.</summary>
+	public static byte[] BuildV5SetColor(IReadOnlyList<(int LightId, AlienFxColor Color)> lights)
 	{
-		if (lightIds.Count is 0 or > V5MaxLightsPerReport)
+		if (lights.Count is 0 or > V5MaxLightsPerReport)
 		{
-			throw new ArgumentOutOfRangeException(nameof(lightIds), $"Between 1 and {V5MaxLightsPerReport} light ids are required.");
+			throw new ArgumentOutOfRangeException(nameof(lights), $"Between 1 and {V5MaxLightsPerReport} lights are required.");
 		}
 
 		var packet = V5Packet(0x8C);
 		packet[2] = 0x02;
-		for (var i = 0; i < lightIds.Count; i++)
+		for (var i = 0; i < lights.Count; i++)
 		{
 			var offset = 4 + (i * 4);
-			packet[offset] = (byte)(lightIds[i] + 1);
-			packet[offset + 1] = color.Red;
-			packet[offset + 2] = color.Green;
-			packet[offset + 3] = color.Blue;
+			packet[offset] = (byte)(lights[i].LightId + 1);
+			packet[offset + 1] = lights[i].Color.Red;
+			packet[offset + 2] = lights[i].Color.Green;
+			packet[offset + 3] = lights[i].Color.Blue;
 		}
 
 		return packet;
