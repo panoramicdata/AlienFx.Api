@@ -1,0 +1,32 @@
+# Changelog
+
+## 1.1.0
+
+### Fixed
+
+- Packets are no longer sent to every writable Dell (`0x187C`) or Darfon (`0x0D62`) HID device, and no longer in several blind variants. Each zone is written only to the lighting controller that owns it, using exactly one protocol version.
+- Unknown Dell or Darfon devices are skipped and logged, never written to.
+
+### Added
+
+- Known-controller table (VID/PID, protocol version, zone map) and device identification by vendor-defined usage page, usage and report length. Protocol versions V2, V3, V4 and V5 are written; V6 to V8 are recognised but not written.
+- `AlienFxClient.GetCapabilitiesAsync`, `AlienFxCapabilities`, `AlienFxDeviceInfo`, `AlienFxProtocolVersion`.
+- `AlienFxClient.TryGetZoneColorAsync` and `CanReadZoneColor`. No supported protocol offers a colour query, so this returns null today and the capability is false.
+- `AlienFxClient.GetDeviceStatusAsync` (ready/busy status query for V2 to V5).
+- `AlienFxClient.Diagnostics` and `AlienFxClientOptions.Log`.
+- Opt-in escape hatches: `AllowUnknownDevices`, `AdditionalKnownDevices`, `ZoneLightIds`.
+- Alienware Command Center detection: a diagnostic warning, or `AlienFxAwccConflictException` with `ThrowIfAwccRunning`. AWCC is never closed.
+- `AlienFxZone.StadiumTop` and `AlienFxZone.StadiumBottom` (lid light bars on newer laptops).
+- Fake-HID unit tests; a real-hardware test gated by `ALIENFX_HARDWARE_TESTS=1`.
+
+### Changed
+
+- `AlienFxClientOptions.VendorId` is now an optional filter (default null) and `ProductId` an optional filter; `ReportLength` was removed (the length follows the protocol version).
+- Output and feature reports are sent with `HidD_SetOutputReport` / `HidD_SetFeature`; HidSharp is used for enumeration only.
+- The Windows-only check moved to the real transport so the client can be unit tested on any OS.
+- Power button and macro keys are no longer written on V2/V3 devices (their command sequences differ and are unverified).
+- Version is now 1.1 (`version.json`).
+
+## 1.0.1
+
+- Initial public release.

@@ -18,4 +18,10 @@ public enum AlienFxZone
 	PowerButton = 11,
 	AlienBackLogo = 12,
 	TouchPad = 13,
+
+	/// <summary>Upper lid light bar ("StadiumT" in AWCC metadata) on newer laptops.</summary>
+	StadiumTop = 14,
+
+	/// <summary>Lower lid light bar ("StadiumB" in AWCC metadata) on newer laptops.</summary>
+	StadiumBottom = 15,
 }

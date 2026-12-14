@@ -25,8 +25,8 @@ public sealed class AlienFxClientTests
 		await client.SetProfileAsync(profile, CancellationToken.None);
 
 		Assert.True(transport.EnsureConnectedCalls > 0);
-		Assert.True(transport.SetColorCalls >= profile.ZoneColors.Count);
-		Assert.True(transport.ApplyCalls > 0);
+		Assert.Equal(profile.ZoneColors.Count, transport.LastColors?.Count);
+		Assert.Equal("AllWhite", (await client.GetProfileAsync(CancellationToken.None)).Name);
 	}
 
 	[Fact]
@@ -36,14 +36,68 @@ public sealed class AlienFxClientTests
 		var client = new AlienFxClient(new AlienFxClientOptions(), transport);
 
 		await client.SetProfileAsync("AllWhite", CancellationToken.None);
-		Assert.True(transport.ApplyCalls > 0);
+		Assert.NotNull(transport.LastColors);
+	}
+
+	[Fact]
+	public async Task SetProfileAsync_ThrowsWhenNoDeviceOwnsAnyZone()
+	{
+		var transport = new FakeTransport { WrittenZones = [] };
+		var client = new AlienFxClient(new AlienFxClientOptions(), transport);
+
+		await Assert.ThrowsAsync<InvalidOperationException>(() => client.SetProfileAsync(AlienFxProfiles.AllWhite, CancellationToken.None));
+		Assert.Equal("AllWhite", (await client.GetProfileAsync(CancellationToken.None)).Name);
+	}
+
+	[Fact]
+	public async Task SetProfileAsync_DoesNotThrowWhenDeviceNotFoundIsAllowed()
+	{
+		var transport = new FakeTransport { WrittenZones = [] };
+		var client = new AlienFxClient(new AlienFxClientOptions { ThrowIfDeviceNotFound = false }, transport);
+
+		await client.SetProfileAsync(AlienFxProfiles.PanoramicTeal, CancellationToken.None);
+		Assert.Equal("PanoramicTeal", (await client.GetProfileAsync(CancellationToken.None)).Name);
+	}
+
+	[Fact]
+	public async Task TryGetZoneColorAsync_ReturnsNullWhenUnsupported()
+	{
+		var client = new AlienFxClient(new AlienFxClientOptions(), new FakeTransport());
+
+		Assert.Null(await client.TryGetZoneColorAsync(AlienFxZone.AlienBackLogo, CancellationToken.None));
+		var capabilities = await client.GetCapabilitiesAsync(CancellationToken.None);
+		Assert.False(capabilities.CanReadZoneColor);
+	}
+
+	[Fact]
+	public async Task TryGetZoneColorAsync_ReturnsTransportColourWhenSupported()
+	{
+		var expected = AlienFxColor.FromRgb(4, 5, 6);
+		var client = new AlienFxClient(new AlienFxClientOptions(), new FakeTransport { ReadColor = expected });
+
+		Assert.Equal(expected, await client.TryGetZoneColorAsync(AlienFxZone.AlienBackLogo, CancellationToken.None));
+	}
+
+	[Fact]
+	public async Task GetProfileAsync_IsNotTheHardwareState_WhenCapabilityIsFalse()
+	{
+		var client = new AlienFxClient(new AlienFxClientOptions(), new FakeTransport());
+		var capabilities = await client.GetCapabilitiesAsync(CancellationToken.None);
+
+		Assert.False(capabilities.CanReadZoneColor);
 	}
 
 	private sealed class FakeTransport : IAlienFxTransport
 	{
 		public int EnsureConnectedCalls { get; private set; }
-		public int SetColorCalls { get; private set; }
-		public int ApplyCalls { get; private set; }
+
+		public IReadOnlyDictionary<AlienFxZone, AlienFxColor>? LastColors { get; private set; }
+
+		public IReadOnlyList<AlienFxZone>? WrittenZones { get; init; }
+
+		public AlienFxColor? ReadColor { get; init; }
+
+		public AlienFxCapabilities Capabilities { get; } = new([], []);
 
 		public Task EnsureConnectedAsync(CancellationToken cancellationToken)
 		{
@@ -51,19 +105,15 @@ public sealed class AlienFxClientTests
 			return Task.CompletedTask;
 		}
 
-		public Task WaitUntilReadyAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-		public Task SetColorAsync(AlienFxZone zone, AlienFxColor color, CancellationToken cancellationToken)
+		public Task<IReadOnlyList<AlienFxZone>> ApplyAsync(IReadOnlyDictionary<AlienFxZone, AlienFxColor> colors, CancellationToken cancellationToken)
 		{
-			SetColorCalls++;
-			return Task.CompletedTask;
+			LastColors = colors;
+			return Task.FromResult(WrittenZones ?? colors.Keys.ToArray());
 		}
 
-		public Task ApplyAsync(CancellationToken cancellationToken)
-		{
-			ApplyCalls++;
-			return Task.CompletedTask;
-		}
+		public Task<AlienFxColor?> TryReadZoneColorAsync(AlienFxZone zone, CancellationToken cancellationToken) => Task.FromResult(ReadColor);
+
+		public Task<AlienFxDeviceStatus?> TryReadStatusAsync(AlienFxZone zone, CancellationToken cancellationToken) => Task.FromResult<AlienFxDeviceStatus?>(null);
 
 		public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 	}

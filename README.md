@@ -12,12 +12,12 @@ This package provides:
 
 - A production-ready `AlienFxClient` API surface.
 - Built-in profiles including `AllWhite` and `PanoramicTeal`.
-- HID transport using `HidSharp` and AlienFX protocol command packets.
-- Unit tests for profile behavior and protocol packet generation.
+- Device-specific HID transport (HidSharp enumeration, native HID reports) with one protocol version per device.
+- Unit tests for profile behavior, device selection and per-version packet generation.
 
 Current limitation:
 
-- `GetProfileAsync` returns the current profile tracked by this client instance. Reading the active hardware profile from AWCC storage is planned and tracked in `PLAN.md`.
+- `GetProfileAsync` returns the profile this client last applied, not the LED's live state. No supported AlienFX protocol can report zone colours; see [Reading state back](#reading-state-back).
 
 ## Installation
 
@@ -85,42 +85,95 @@ var custom = new AlienFxProfile(
 await client.SetProfileAsync(custom, cancellationToken);
 ```
 
-## Device Notes
+## Which device is written to
 
-- AlienFX hardware differs by model and firmware.
-- The protocol zone model is based on known reverse-engineered command formats and AWCC metadata.
-- Unknown or unavailable zones may be ignored by hardware.
+AlienFx.Api writes only to the AlienFX lighting controller that owns the requested zone. It never broadcasts to
+every Dell or Darfon HID device. For each HID collection with a Dell (`0x187C`) or Darfon (`0x0D62`) vendor id it:
 
-## If Keys Do Not Change
+1. looks the VID/PID up in a known-controller table (each entry names exactly one protocol version and a zone map);
+2. checks the HID usage page (vendor defined, `0xFF00` and up), usage and report length for that protocol version;
+3. sends packets in that one format only (no blind variants), to that device only.
 
-If no key colors change, try these steps in order:
+Anything else is **skipped and logged** (see `AlienFxClient.Diagnostics` and `AlienFxClientOptions.Log`), never written to.
 
-1. Use explicit AWCC Advanced Keyboard IDs:
+| Version | Typical hardware | Interface | Status |
+| --- | --- | --- | --- |
+| V2 | old Alienware | 9-byte output reports | writable |
+| V3 | old Alienware | 12-byte output reports | writable |
+| V4 | modern Alienware laptops (for example M16 R1, `187C:0551`) | 34-byte output reports | writable |
+| V5 | Darfon RGB keyboards (for example `0D62:D2B0`) | 64-byte feature reports, usage `0xCC` | writable, needs a zone map |
+| V6 to V8 | monitors, mice, external keyboards | 65-byte reports | recognised, not written |
+
+Protocol families and the vendor/report-length/usage conventions are based on the public reverse-engineering work in
+[alienfx-tools](https://github.com/T-Troll/alienfx-tools) (MIT) used as a reference; no code is copied. The built-in
+known-device table only contains controllers verified against AWCC metadata or hardware (currently `187C:0551` and
+`0D62:D2B0`). Contributions of verified VID/PIDs are welcome.
+
+Inspect the selection:
 
 ```csharp
-var options = new AlienFxClientOptions
+await using var client = new AlienFxClient();
+var capabilities = await client.GetCapabilitiesAsync(CancellationToken.None);
+foreach (var device in capabilities.Devices)
 {
-    VendorId = 0x0D62,
-    ProductId = 0xD2B0,
-};
-
-await using var client = new AlienFxClient(options);
-await client.SetProfileAsync(AlienFxProfiles.AllWhite, CancellationToken.None);
+    Console.WriteLine($"{device.VendorId:X4}:{device.ProductId:X4} usage {device.UsagePage:X4}/{device.Usage:X4} {device.ProtocolVersion} zones: {string.Join(", ", device.SupportedZones)}");
+}
 ```
 
-2. Fully close Alienware Command Center before running your app.
-3. Run your process elevated once to rule out permission/handle issues.
-4. Start with a full-device profile (`AllWhite`) before testing per-zone color maps.
+Zones that no selected device owns are ignored and noted in `Diagnostics`. If no selected device owns any zone of a
+profile, `SetProfileAsync` throws (unless `ThrowIfDeviceNotFound` is false).
 
-The transport now attempts both common AlienFX vendor IDs (`0x187C` and `0x0D62`) automatically when using defaults.
+### Controllers that are not in the table
+
+Off by default, two opt-in options:
+
+```csharp
+// Exact: you know the VID, PID and protocol version.
+var options = new AlienFxClientOptions
+{
+    AdditionalKnownDevices = [new AlienFxKnownDevice(0x187C, 0x0522, AlienFxProtocolVersion.V3, "My laptop")],
+};
+
+// Heuristic: accept an unknown Dell/Darfon PID if its usage page, usage and report length identify a protocol version.
+var guessing = new AlienFxClientOptions { AllowUnknownDevices = true };
+```
+
+`AlienFxClientOptions.ZoneLightIds` overrides the zone-to-light-id map (required for per-key V5 keyboards).
+
+## Reading state back
+
+`AlienFxCapabilities.CanReadZoneColor` and `AlienFxClient.TryGetZoneColorAsync` exist so callers can ask. **Today the
+answer is no on every supported protocol**: the AlienFX status queries (V2 to V5) report only ready or busy, not the
+colour of a zone, so `TryGetZoneColorAsync` returns `null`. Where a status query exists
+(`CanReadDeviceStatus`), `GetDeviceStatusAsync` returns it.
+
+To restore colours on exit, remember what you applied (or what your own settings say) and re-apply it; do not rely on
+reading the LED. On an Alienware M16 R1 (`187C:0551`, V4) the status query works and the colour query does not.
+
+## Close Alienware Command Center first
+
+Alienware Command Center (AWCC, `AWCC*` and `AlienFXSubAgent` processes) re-applies its own lighting and can overwrite
+what this library writes, even though the writes are accepted. Whether a write was overridden cannot be detected from
+the hardware, so the library does the next best thing:
+
+- it detects the running AWCC processes and adds a warning to `AlienFxClient.Diagnostics`;
+- set `ThrowIfAwccRunning = true` to throw `AlienFxAwccConflictException` instead of writing.
+
+AlienFx.Api **never closes or kills AWCC**. Close it from its own UI (and, if needed, stop its services yourself) before running your app.
 
 ## Error Handling
 
 Typical failures:
 
-- Device not found for the configured Vendor ID / Product ID.
-- Device opened but not writable (permissions / exclusive use).
+- No supported AlienFX controller found, or none owns a zone in the profile (`InvalidOperationException`; the message lists why devices were skipped).
+- A device rejected a report (`InvalidOperationException`).
+- AWCC running with `ThrowIfAwccRunning` (`AlienFxAwccConflictException`).
 - Unsupported platform (non-Windows).
+
+## Tests
+
+Unit tests use a fake HID layer. One real-hardware test (sets the Alien back logo, then restores it) is skipped unless
+`ALIENFX_HARDWARE_TESTS=1` is set on an Alienware laptop.
 
 ## Development
 
